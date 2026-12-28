@@ -1,0 +1,14 @@
+# Build artifacts & local backups
+build/
+backup/
+backup-v1/
+*.o
+*.kext
+*.kext.zip
+
+# External SDK (clone from https://github.com/acidanthera/MacKernelSDK)
+MacKernelSDK/
+
+# macOS metadata
+.DS_Store
+._*
