@@ -5,7 +5,7 @@ KMOD_CC       := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun --find clang)
 
 KEXT_NAME     := AMDAudioES8336
 BUNDLE_ID     := com.david.AMDAudioES8336
-VERSION       := 1.0.0
+VERSION       := 2.0.0
 
 BUILD_DIR     := build
 OBJ_DIR       := $(BUILD_DIR)/obj

@@ -28,6 +28,7 @@ struct ES8336Diagnostics {
     UInt8 reg30_dacSet1 = 0;
     UInt8 reg33_dacVolL = 0;
     UInt8 reg34_dacVolR = 0;
+    UInt8 reg4f_gpioFlag = 0;
 };
 
 class ES8336Codec {
@@ -48,7 +49,10 @@ public:
     bool init(DWI2CController* i2cCtrl, UInt8 preferredAddr, bool mclk48MHz);
     bool configurePlayback48k16Bit();
     bool setMute(bool muted);
+    bool setSoftRampEnabled(bool enabled);
     bool setHardwareVolume(UInt8 attenuation); // 0x00 = 0 dB (max), 0xC0 = -96 dB
+    bool setOutputPercentVolume(SInt32 percent); // 0..100 integer perceptual curve
+    bool readHeadphoneJack(bool invertPolarity, bool* outInserted, UInt8* outFlags);
     void powerDown();
 
     bool isReady() const { return initialized; }

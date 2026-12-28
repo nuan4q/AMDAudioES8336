@@ -41,6 +41,7 @@ void ES8336Codec::refreshDiagnostics()
     readReg(ES8316_DAC_SET1, &diag.reg30_dacSet1);
     readReg(ES8316_DAC_VOLL, &diag.reg33_dacVolL);
     readReg(ES8316_DAC_VOLR, &diag.reg34_dacVolR);
+    readReg(ES8316_GPIO_FLAG, &diag.reg4f_gpioFlag);
 }
 
 bool ES8336Codec::init(DWI2CController* i2cCtrl, UInt8 preferredAddr, bool mclk48MHz)
@@ -92,7 +93,8 @@ bool ES8336Codec::init(DWI2CController* i2cCtrl, UInt8 preferredAddr, bool mclk4
     if (!configurePlayback48k16Bit())
         return false;
 
-    // Start muted until playback actually begins
+    // Enable DAC Soft Ramp (bit 4 inverted: 0 = enabled, 1 = disabled) & start muted
+    setSoftRampEnabled(true);
     setMute(true);
     refreshDiagnostics();
 
@@ -193,6 +195,19 @@ bool ES8336Codec::setMute(bool muted)
     return ok;
 }
 
+bool ES8336Codec::setSoftRampEnabled(bool enabled)
+{
+    if (!i2c || !diag.probeOk)
+        return false;
+    // Per Linux es8316.c: SOC_SINGLE("DAC Soft Ramp Switch", ES8316_DAC_SET1, 4, 1, 1)
+    // bit 4 is inverted (0 = soft ramp ON, 1 = soft ramp OFF).
+    bool ok = updateBits(ES8316_DAC_SET1, ES8316_DAC_SET1_SOFT_RAMP_DISABLE,
+                         enabled ? 0x00 : ES8316_DAC_SET1_SOFT_RAMP_DISABLE);
+    if (ok)
+        readReg(ES8316_DAC_SET1, &diag.reg30_dacSet1);
+    return ok;
+}
+
 bool ES8336Codec::setHardwareVolume(UInt8 attenuation)
 {
     if (!i2c || !diag.probeOk)
@@ -206,6 +221,52 @@ bool ES8336Codec::setHardwareVolume(UInt8 attenuation)
         diag.reg34_dacVolR = attenuation;
     }
     return okL && okR;
+}
+
+bool ES8336Codec::setOutputPercentVolume(SInt32 percent)
+{
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+
+    if (percent == 0)
+        return setHardwareVolume(0xC0); // -96 dB
+
+    // Pure integer perceptual loudness curve (0..100% -> 0..-59 dB; zero FPU/SSE in kernel):
+    //   100% -> 0x00 (0.0 dB)   80% -> 0x04 (-2.0 dB)   60% -> 0x13 (-9.5 dB)
+    //    50% -> 0x1E (-15 dB)   35% -> 0x32 (-25 dB)    20% -> 0x4C (-38 dB)
+    //    10% -> 0x61 (-48.5 dB)  1% -> 0x75 (-58.5 dB)
+    UInt32 d = (UInt32)(100 - percent);
+    UInt32 att = (d * d * 120U) / 10000U;
+    if (att > 0xC0U)
+        att = 0xC0U;
+    return setHardwareVolume((UInt8)att);
+}
+
+bool ES8336Codec::readHeadphoneJack(bool invertPolarity, bool* outInserted, UInt8* outFlags)
+{
+    if (!i2c || !diag.probeOk || !outInserted)
+        return false;
+
+    UInt8 flags = 0;
+    if (!readReg(ES8316_GPIO_FLAG, &flags))
+        return false;
+
+    diag.reg4f_gpioFlag = flags;
+    if (outFlags)
+        *outFlags = flags;
+
+    // Match Linux es8316_irq(): 0x00 means codec is powered down / reset; ignore.
+    if (flags == 0x00)
+        return false;
+
+    bool inserted = ((flags & ES8316_GPIO_FLAG_HP_NOT_INSERTED) == 0);
+    if (invertPolarity)
+        inserted = !inserted;
+
+    *outInserted = inserted;
+    return true;
 }
 
 void ES8336Codec::powerDown()

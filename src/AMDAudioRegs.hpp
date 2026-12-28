@@ -17,7 +17,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 
-#define AMDAUDIO_VERSION "1.0.0"
+#define AMDAUDIO_VERSION "2.0.0"
 #define AMDAUDIO_LOG(fmt, ...) IOLog("AMDAudioES8336: " fmt "\n", ##__VA_ARGS__)
 
 #ifndef BIT
@@ -265,5 +265,9 @@
 #define ES8316_SERDATA2_LEN_32                  0x10
 
 #define ES8316_DAC_SET1_MUTE                    0x20
+#define ES8316_DAC_SET1_SOFT_RAMP_DISABLE       0x10
+
+#define ES8316_GPIO_FLAG_GM_NOT_SHORTED         0x02
+#define ES8316_GPIO_FLAG_HP_NOT_INSERTED        0x04
 
 #endif /* AMDAudioRegs_hpp */

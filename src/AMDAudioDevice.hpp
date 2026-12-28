@@ -19,6 +19,7 @@
 class AMDMicEngine;
 class AMDSpeakerEngine;
 class IOInterruptEventSource;
+class IOTimerEventSource;
 class IOPCIDevice;
 
 struct ACPICodecResources {
@@ -36,6 +37,7 @@ class AMDAudioDevice : public IOAudioDevice {
     IOMemoryMap* baseAddrMap = nullptr;
     IOVirtualAddress baseAddr = 0;
     IOInterruptEventSource* irqEventSource = nullptr;
+    IOTimerEventSource* jackTimer = nullptr;
 
     // Engines
     AMDMicEngine* micEngine = nullptr;
@@ -57,6 +59,10 @@ class AMDAudioDevice : public IOAudioDevice {
     // Active stream flags & DMA telemetry
     bool micRunning = false;
     bool spkRunning = false;
+    bool activeHeadphones = false;
+    bool pendingHeadphones = false;
+    UInt32 jackDebounceCount = 0;
+    UInt8 lastJackFlags = 0;
 
     UInt64 micStartByteCount = 0;
     UInt64 micLastLoopCount = 0;
@@ -72,10 +78,14 @@ class AMDAudioDevice : public IOAudioDevice {
 
     // Boot-arg configurable options
     bool disableSpeakers = false;
+    bool disableJackDetect = false;
+    bool invertJackDetect = false;
+    bool useHardwareVolume = true;
     bool use48MHzMclk = true;
     bool spkGpioActiveLow = false;
     bool hpGpioActiveLow = true; // BOM-WXX9: ES83XX_HP_ACTIVE_LOW
     bool allowFchClkModify = true;
+    UInt32 jackPollMs = 250;
     UInt8 overrideI2cAddr = 0;
     SInt32 overrideSpkPin = -1;
     SInt32 overrideHpPin = -1;
@@ -98,6 +108,8 @@ class AMDAudioDevice : public IOAudioDevice {
     int findMSIInterruptTypeIndex();
     void interruptHandler();
     static void interruptOccurred(OSObject* owner, IOInterruptEventSource* src, int intCount);
+    void pollJackState(bool immediate);
+    static void jackTimerFired(OSObject* owner, IOTimerEventSource* sender);
 
 public:
     IOService* probe(IOService* provider, SInt32* score) override;
@@ -122,6 +134,8 @@ public:
     IOReturn startSpeakerDMA(UInt32 bufferSize, UInt32 periodSize, bool initiallyMuted);
     IOReturn stopSpeakerDMA();
     void setSpeakerHardwareMute(bool muted);
+    void setSpeakerHardwareVolume(SInt32 percent);
+    void setSpeakerOutputRoute(bool useHeadphones, bool muted);
 };
 
 #endif /* AMDAudioDevice_hpp */

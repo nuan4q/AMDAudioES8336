@@ -9,28 +9,38 @@
 
 #include <IOKit/audio/IOAudioDefines.h>
 #include <IOKit/audio/IOAudioLevelControl.h>
+#include <IOKit/audio/IOAudioSelectorControl.h>
 #include <IOKit/audio/IOAudioToggleControl.h>
 
 #define super IOAudioEngine
 
 OSDefineMetaClassAndStructors(AMDSpeakerEngine, IOAudioEngine);
 
-bool AMDSpeakerEngine::init(AMDAudioDevice* device)
+bool AMDSpeakerEngine::init(AMDAudioDevice* device, bool hwVolume)
 {
     if (!device || !super::init(nullptr))
         return false;
     audioDevice = device;
+    useHardwareVolume = hwVolume;
     return true;
 }
 
 void AMDSpeakerEngine::free()
 {
+    if (volCtrl) {
+        volCtrl->release();
+        volCtrl = nullptr;
+    }
+    if (outputSelector) {
+        outputSelector->release();
+        outputSelector = nullptr;
+    }
     super::free();
 }
 
 bool AMDSpeakerEngine::createControls()
 {
-    IOAudioLevelControl* volCtrl = IOAudioLevelControl::createVolumeControl(
+    volCtrl = IOAudioLevelControl::createVolumeControl(
         volume,
         0,
         SPK_MAX_VOLUME,
@@ -46,7 +56,6 @@ bool AMDSpeakerEngine::createControls()
 
     volCtrl->setValueChangeHandler((IOAudioControl::IntValueChangeHandler)volumeChangeHandler, this);
     addDefaultAudioControl(volCtrl);
-    volCtrl->release();
 
     IOAudioToggleControl* muteCtrl = IOAudioToggleControl::createMuteControl(
         false,
@@ -61,6 +70,21 @@ bool AMDSpeakerEngine::createControls()
     muteCtrl->setValueChangeHandler((IOAudioControl::IntValueChangeHandler)muteChangeHandler, this);
     addDefaultAudioControl(muteCtrl);
     muteCtrl->release();
+
+    outputSelector = IOAudioSelectorControl::createOutputSelector(
+        activeOutput,
+        kIOAudioControlChannelIDAll,
+        kIOAudioControlChannelNameAll,
+        0
+    );
+    if (outputSelector) {
+        outputSelector->addAvailableSelection(kOutputSpeakers, "Internal Speakers");
+        outputSelector->addAvailableSelection(kOutputHeadphones, "Headphones");
+        outputSelector->setValueChangeHandler(
+            (IOAudioControl::IntValueChangeHandler)outputChangeHandler, this
+        );
+        addDefaultAudioControl(outputSelector);
+    }
 
     return true;
 }
@@ -104,6 +128,12 @@ IOReturn AMDSpeakerEngine::volumeChangeHandler(IOService* target, IOAudioControl
     if (!that)
         return kIOReturnBadArgument;
     that->volume = newValue;
+    if (that->activeOutput == kOutputHeadphones)
+        that->hpVolume = newValue;
+    else
+        that->spkVolume = newValue;
+    if (that->useHardwareVolume && that->audioDevice)
+        that->audioDevice->setSpeakerHardwareVolume(newValue);
     return kIOReturnSuccess;
 }
 
@@ -117,6 +147,44 @@ IOReturn AMDSpeakerEngine::muteChangeHandler(IOService* target, IOAudioControl* 
     if (that->audioDevice)
         that->audioDevice->setSpeakerHardwareMute(that->muted);
     return kIOReturnSuccess;
+}
+
+IOReturn AMDSpeakerEngine::outputChangeHandler(IOService* target, IOAudioControl* control,
+                                               SInt32 oldValue, SInt32 newValue)
+{
+    AMDSpeakerEngine* that = OSDynamicCast(AMDSpeakerEngine, target);
+    if (!that)
+        return kIOReturnBadArgument;
+    if (newValue != kOutputSpeakers && newValue != kOutputHeadphones)
+        return kIOReturnBadArgument;
+    that->setActiveOutput(newValue == kOutputHeadphones, false);
+    return kIOReturnSuccess;
+}
+
+void AMDSpeakerEngine::setActiveOutput(bool headphones, bool updateSelector)
+{
+    SInt32 targetOutput = headphones ? kOutputHeadphones : kOutputSpeakers;
+    if (targetOutput != activeOutput) {
+        if (activeOutput == kOutputHeadphones)
+            hpVolume = volume;
+        else
+            spkVolume = volume;
+
+        activeOutput = targetOutput;
+        volume = headphones ? hpVolume : spkVolume;
+        fadeInFrame = 0;
+
+        if (volCtrl)
+            volCtrl->setValue(volume);
+        if (updateSelector && outputSelector)
+            outputSelector->setValue(activeOutput);
+    }
+
+    if (audioDevice) {
+        audioDevice->setSpeakerOutputRoute(headphones, muted);
+        if (useHardwareVolume)
+            audioDevice->setSpeakerHardwareVolume(volume);
+    }
 }
 
 bool AMDSpeakerEngine::initHardware(IOService* provider)
@@ -161,11 +229,16 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
     const float* inBuf = &(((const float*)mixBuf)[startIndex]);
     SInt16* outBuf = &(((SInt16*)sampleBuf)[startIndex]);
 
-    // Quadratic perceptual volume curve (smooth low-end control on laptop speakers)
+    // When hardware DAC volume is active, pass full-scale PCM for best SNR on headphones/speakers.
+    // Fallback to quadratic software scaling when -es8336swvol is set.
     float gain = 0.0f;
-    if (!muted && volume > 0) {
-        float norm = (float)volume / (float)SPK_MAX_VOLUME;
-        gain = norm * norm;
+    if (!muted) {
+        if (useHardwareVolume) {
+            gain = 1.0f;
+        } else if (volume > 0) {
+            float norm = (float)volume / (float)SPK_MAX_VOLUME;
+            gain = norm * norm;
+        }
     }
 
     for (UInt32 frame = 0; frame < numSampleFrames; frame++) {
@@ -199,6 +272,9 @@ IOReturn AMDSpeakerEngine::performAudioEngineStart()
     takeTimeStamp(false);
     fadeInFrame = 0;
     clippedFrameCount = 0;
+
+    if (useHardwareVolume)
+        audioDevice->setSpeakerHardwareVolume(volume);
 
     IOReturn ret = audioDevice->startSpeakerDMA(SPK_BUFFER_SIZE, SPK_PERIOD_SIZE, muted);
     if (ret != kIOReturnSuccess)
