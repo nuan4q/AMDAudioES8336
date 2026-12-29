@@ -17,7 +17,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 
-#define AMDAUDIO_VERSION "2.0.0"
+#define AMDAUDIO_VERSION "2.1.1"
 #define AMDAUDIO_LOG(fmt, ...) IOLog("AMDAudioES8336: " fmt "\n", ##__VA_ARGS__)
 
 #ifndef BIT

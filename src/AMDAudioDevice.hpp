@@ -38,6 +38,7 @@ class AMDAudioDevice : public IOAudioDevice {
     IOVirtualAddress baseAddr = 0;
     IOInterruptEventSource* irqEventSource = nullptr;
     IOTimerEventSource* jackTimer = nullptr;
+    IOTimerEventSource* idlePowerTimer = nullptr;
 
     // Engines
     AMDMicEngine* micEngine = nullptr;
@@ -81,6 +82,10 @@ class AMDAudioDevice : public IOAudioDevice {
     bool disableJackDetect = false;
     bool invertJackDetect = false;
     bool useHardwareVolume = true;
+    bool enableSpeakerDSP = true;
+    bool disableIdlePowerDown = false;
+    UInt32 speakerBoostDb = 6;
+    UInt32 idlePowerDelayMs = 3000;
     bool use48MHzMclk = true;
     bool spkGpioActiveLow = false;
     bool hpGpioActiveLow = true; // BOM-WXX9: ES83XX_HP_ACTIVE_LOW
@@ -110,6 +115,7 @@ class AMDAudioDevice : public IOAudioDevice {
     static void interruptOccurred(OSObject* owner, IOInterruptEventSource* src, int intCount);
     void pollJackState(bool immediate);
     static void jackTimerFired(OSObject* owner, IOTimerEventSource* sender);
+    static void idlePowerTimerFired(OSObject* owner, IOTimerEventSource* sender);
 
 public:
     IOService* probe(IOService* provider, SInt32* score) override;

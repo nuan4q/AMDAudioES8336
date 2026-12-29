@@ -2,12 +2,14 @@
 
 Unified macOS `IOAudioDevice` driver for **HUAWEI MateBook (`BOM-WXX9`, AMD Ryzen 5 5500U / Lucienne, ACP3x `1022:15E2 rev 0x01`, Everest `ES8336`)**.
 
-## Status (v2.0.0 — Verified on macOS Sequoia `15.8.5` / `24H350`)
+## Status (v2.1.1 — Verified on macOS Sequoia `15.8.5` / `24H350`)
 
 - **Built-in Speakers** (`AMD Built-in Speakers (ES8336)`, ACP3x `I2S_SP` TX, 48 kHz 2ch 16-bit) — **Working**
-- **3.5 mm Headphones / AUX Auto-Switch** (`ES8316_GPIO_FLAG` `0x4F` polling with debounce + make-before-break GPIO routing) — **Verified** (`0x24` unplugged → `0x20` plugged)
-- **Hardware DAC Volume + Soft Ramp** (`ES8316_DAC_VOLL/VOLR` `0x33`/`0x34`, `DAC_SET1 = 0x20`) — **Working** (zero FPU/SSE in codec path)
-- **Independent Volume Memory** — remembers separate volume for `Internal Speakers` (`60%` default) and `Headphones` (`35%` default)
+- **Adaptive Speaker DSP** — High-Pass `~100 Hz` + Soft Limiter + adaptive loudness boost (`0 dB` below `70%`, ramping smoothly to `+6 dB` at `100%`; full bypass on `Headphones`) — **Verified**
+- **3.5 mm Headphones / AUX Auto-Switch** (`ES8316_GPIO_FLAG` `0x4F` polling with debounce + make-before-break GPIO routing) — **Verified** (`0x24`/`0x26` unplugged → `0x20` plugged)
+- **Hardware DAC Volume + Soft Ramp** (`ES8316_DAC_VOLL/VOLR` `0x33`/`0x34`, linear dB range `0..-72 dB`, `DAC_SET1 = 0x20`) — **Verified**
+- **Independent Volume & Mute Memory** — separate volume (`60%` / `35%`) and mute state for `Internal Speakers` and `Headphones`
+- **Idle Power Down** — puts ES8336 analog output into low-power standby after `3 s` of silence while keeping jack detection active — **Verified** (`ES8336StandbyActive = Yes`)
 - **Output Selector (`IOAudioSelectorControl`)** — exposes `Internal Speakers` / `Headphones` in CoreAudio
 - **Built-in Digital Microphone** (`AMD Digital Microphone (Ryzen 5500U)`, PDM/DMIC, 48 kHz 2ch 32-bit, high-pass + soft limiter + wrap-crossing timestamp) — **Working**
 - **Runtime ACPI `_CRS` Discovery** — reads `IOACPIPlane:/_SB/I2CD/I2SC@0` (`ESSX8336`) for I2C address and `GpioIo` pins
@@ -22,7 +24,7 @@ Unified macOS `IOAudioDevice` driver for **HUAWEI MateBook (`BOM-WXX9`, AMD Ryze
 | Codec | Everest `ES8336` at I2C `0x10` (I2S Master / `CBP_CFP`, `48 MHz` MCLK → `24 MHz`) |
 | Speaker PA GPIO | AMD Kerncz `GPIO 31` (active-high) |
 | Headphone GPIO | AMD Kerncz `GPIO 30` (active-low) |
-| Jack Detect Register | `ES8316_GPIO_FLAG` (`0x4F`), bit 2 `HP_NOT_INSERTED` (`0x24` out / `0x20` in) |
+| Jack Detect Register | `ES8316_GPIO_FLAG` (`0x4F`), bit 2 `HP_NOT_INSERTED` (`0x24`/`0x26` out / `0x20` in) |
 
 ## Why `/Library/Extensions/` (AuxKC) Instead of `EFI/OC/Kexts/`?
 
@@ -51,6 +53,7 @@ sudo ./Scripts/install.sh
    ```
 4. Rollback options:
    ```bash
+   sudo ./Scripts/rollback.sh --v2   # restore AMDAudioES8336 v2.0.0
    sudo ./Scripts/rollback.sh --v1   # restore AMDAudioES8336 v1.0.0
    sudo ./Scripts/rollback.sh        # restore original AMDMicrophoneContinuity.kext
    ```
@@ -61,6 +64,9 @@ sudo ./Scripts/install.sh
 | :--- | :--- |
 | `-amdaudiooff` | Completely disables the driver in `probe()` (emergency bypass) |
 | `-es8336off` | Disables speaker/headphone output only (keeps PDM mic active) |
+| `es8336boost=<0..12>` | Sets max adaptive speaker boost in dB at 100% volume (default `6`, `0 dB` below `70%`) |
+| `-es8336nodsp` | Disables speaker High-Pass, adaptive boost, and soft limiter |
+| `-es8336noidle` | Disables 3-second Idle Power Down standby |
 | `-es8336nojd` | Disables 3.5 mm jack polling (forces `Internal Speakers` only) |
 | `-es8336jdinv` | Inverts `ES8316_GPIO_FLAG_HP_NOT_INSERTED` polarity |
 | `es8336jdpoll=<ms>` | Sets jack polling interval (`100..2000`, default `250`) |

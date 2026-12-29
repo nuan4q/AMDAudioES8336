@@ -24,7 +24,10 @@ struct ES8336Diagnostics {
     UInt8 reg0b_serdataDac = 0;
     UInt8 reg0c_vmidsel = 0;
     UInt8 reg14_hpmixSwitch = 0;
+    UInt8 reg16_hpmixVol = 0;
     UInt8 reg17_cphpOuten = 0;
+    UInt8 reg18_cphpIcalVol = 0;
+    UInt8 reg1b_cphpLdoctl = 0;
     UInt8 reg30_dacSet1 = 0;
     UInt8 reg33_dacVolL = 0;
     UInt8 reg34_dacVolR = 0;
@@ -36,6 +39,7 @@ class ES8336Codec {
     UInt8 slaveAddr = 0;
     bool use48MHzMclk = true;
     bool initialized = false;
+    bool inStandby = false;
     ES8336Diagnostics diag {};
 
     bool writeReg(UInt8 reg, UInt8 val);
@@ -53,9 +57,11 @@ public:
     bool setHardwareVolume(UInt8 attenuation); // 0x00 = 0 dB (max), 0xC0 = -96 dB
     bool setOutputPercentVolume(SInt32 percent); // 0..100 integer perceptual curve
     bool readHeadphoneJack(bool invertPolarity, bool* outInserted, UInt8* outFlags);
+    bool setStandby(bool standby);
     void powerDown();
 
     bool isReady() const { return initialized; }
+    bool isStandby() const { return inStandby; }
     UInt8 getAddress() const { return slaveAddr; }
     const ES8336Diagnostics& getDiagnostics() const { return diag; }
 };

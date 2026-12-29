@@ -12,6 +12,7 @@
 
 class AMDAudioDevice;
 class IOAudioLevelControl;
+class IOAudioToggleControl;
 class IOAudioSelectorControl;
 
 class AMDSpeakerEngine : public IOAudioEngine {
@@ -34,8 +35,14 @@ class AMDSpeakerEngine : public IOAudioEngine {
     static constexpr SInt32 kOutputSpeakers        = 0;
     static constexpr SInt32 kOutputHeadphones      = 1;
 
+    // 1st-order High-Pass (~100 Hz @ 48 kHz) & soft limiter for small MateBook speakers
+    static constexpr float SPK_HPF_COEFF           = 0.987f;
+    static constexpr float SPK_LIMITER_KNEE        = 0.80f;
+    static constexpr float SPK_LIMITER_STRENGTH    = 2.0f;
+
     AMDAudioDevice* audioDevice = nullptr;
     IOAudioLevelControl* volCtrl = nullptr;
+    IOAudioToggleControl* muteCtrl = nullptr;
     IOAudioSelectorControl* outputSelector = nullptr;
 
     SInt32 volume = SPK_DEFAULT_VOLUME;
@@ -43,7 +50,15 @@ class AMDSpeakerEngine : public IOAudioEngine {
     SInt32 hpVolume = HP_DEFAULT_VOLUME;
     SInt32 activeOutput = kOutputSpeakers;
     bool useHardwareVolume = true;
+    bool dspEnabled = true;
+    UInt32 speakerBoostDb = 6; // +6 dB default loudness boost for Internal Speakers only
     bool muted = false;
+    bool spkMuted = false;
+    bool hpMuted = false;
+    float hpfPrevInL = 0.0f;
+    float hpfPrevOutL = 0.0f;
+    float hpfPrevInR = 0.0f;
+    float hpfPrevOutR = 0.0f;
     UInt32 fadeInFrame = 0;
     UInt64 clippedFrameCount = 0;
 
@@ -61,7 +76,7 @@ public:
     static constexpr UInt32 kBufferSize = SPK_BUFFER_SIZE;
     static constexpr UInt32 kPeriodSize = SPK_PERIOD_SIZE;
 
-    bool init(AMDAudioDevice* device, bool hwVolume);
+    bool init(AMDAudioDevice* device, bool hwVolume, bool enableDSP, UInt32 boostDb);
     void free() override;
 
     void setActiveOutput(bool headphones, bool updateSelector);

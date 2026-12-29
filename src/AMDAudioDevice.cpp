@@ -149,6 +149,13 @@ void AMDAudioDevice::parseBootArgs()
         invertJackDetect = true;
     if (PE_parse_boot_argn("-es8336swvol", &tmp, sizeof(tmp)))
         useHardwareVolume = false;
+    if (PE_parse_boot_argn("-es8336nodsp", &tmp, sizeof(tmp)))
+        enableSpeakerDSP = false;
+    if (PE_parse_boot_argn("-es8336noidle", &tmp, sizeof(tmp)))
+        disableIdlePowerDown = true;
+    if (PE_parse_boot_argn("es8336boost", &tmp, sizeof(tmp))) {
+        speakerBoostDb = (tmp <= 12) ? tmp : 12;
+    }
     if (PE_parse_boot_argn("es8336jdpoll", &tmp, sizeof(tmp))) {
         if (tmp >= 100 && tmp <= 2000)
             jackPollMs = tmp;
@@ -324,7 +331,7 @@ bool AMDAudioDevice::initSpeakerSubsystem()
 
     // 6. Create & activate AMDSpeakerEngine
     spkEngine = new AMDSpeakerEngine;
-    if (!spkEngine || !spkEngine->init(this, useHardwareVolume)) {
+    if (!spkEngine || !spkEngine->init(this, useHardwareVolume, enableSpeakerDSP, speakerBoostDb)) {
         if (spkEngine) { spkEngine->release(); spkEngine = nullptr; }
         return false;
     }
@@ -335,10 +342,10 @@ bool AMDAudioDevice::initSpeakerSubsystem()
         return false;
     }
 
-    // 7. Initial jack state check + optional polling timer (IOTimerEventSource on workloop)
+    // 7. Initial jack state check + optional polling timer & idle power-down timer
+    IOWorkLoop* wl = getWorkLoop();
     if (!disableJackDetect) {
         pollJackState(true);
-        IOWorkLoop* wl = getWorkLoop();
         if (wl) {
             jackTimer = IOTimerEventSource::timerEventSource(
                 this, &AMDAudioDevice::jackTimerFired
@@ -356,9 +363,21 @@ bool AMDAudioDevice::initSpeakerSubsystem()
         AMDAUDIO_LOG("Jack detect: disabled via -es8336nojd");
     }
 
-    AMDAUDIO_LOG("Speakers: AMDSpeakerEngine activated (ES8336 @ 0x%02x, spkGpio=%d, hpGpio=%d, hwVol=%d)",
+    if (!disableIdlePowerDown && wl) {
+        idlePowerTimer = IOTimerEventSource::timerEventSource(
+            this, &AMDAudioDevice::idlePowerTimerFired
+        );
+        if (idlePowerTimer && wl->addEventSource(idlePowerTimer) == kIOReturnSuccess) {
+            idlePowerTimer->setTimeoutMS(idlePowerDelayMs);
+        } else if (idlePowerTimer) {
+            idlePowerTimer->release();
+            idlePowerTimer = nullptr;
+        }
+    }
+
+    AMDAUDIO_LOG("Speakers: AMDSpeakerEngine activated (ES8336 @ 0x%02x, spkGpio=%d, hpGpio=%d, hwVol=%d, boost=%udB, dsp=%d)",
                  es8336.getAddress(), (int)targetSpkPin, (int)targetHpPin,
-                 useHardwareVolume ? 1 : 0);
+                 useHardwareVolume ? 1 : 0, (unsigned)speakerBoostDb, enableSpeakerDSP ? 1 : 0);
     return true;
 }
 
@@ -387,12 +406,18 @@ void AMDAudioDevice::publishDiagnostics()
     setProperty("ES8336Reg0B_SerDataDac", (UInt32)d.reg0b_serdataDac, 32);
     setProperty("ES8336Reg0C_VmidSel", (UInt32)d.reg0c_vmidsel, 32);
     setProperty("ES8336Reg14_HpMixSw", (UInt32)d.reg14_hpmixSwitch, 32);
+    setProperty("ES8336Reg16_HpMixVol", (UInt32)d.reg16_hpmixVol, 32);
     setProperty("ES8336Reg17_CphpOutEn", (UInt32)d.reg17_cphpOuten, 32);
+    setProperty("ES8336Reg18_CphpIcalVol", (UInt32)d.reg18_cphpIcalVol, 32);
+    setProperty("ES8336Reg1B_LdoCtl", (UInt32)d.reg1b_cphpLdoctl, 32);
     setProperty("ES8336Reg30_DacSet1", (UInt32)d.reg30_dacSet1, 32);
     setProperty("ES8336Reg33_DacVolL", (UInt32)d.reg33_dacVolL, 32);
     setProperty("ES8336Reg34_DacVolR", (UInt32)d.reg34_dacVolR, 32);
     setProperty("ES8336Reg4F_GpioFlag", (UInt32)d.reg4f_gpioFlag, 32);
     setProperty("ES8336HWVolumeMode", useHardwareVolume);
+    setProperty("ES8336DSPEnabled", enableSpeakerDSP);
+    setProperty("ES8336SpeakerBoostDb", speakerBoostDb, 32);
+    setProperty("ES8336StandbyActive", es8336.isStandby());
     setProperty("ES8336JackDetectEnabled", !disableJackDetect);
     setProperty("ES8336JackInserted", activeHeadphones);
     setProperty("ES8336OutputMode", activeHeadphones ? "Headphones" : "Internal Speakers");
@@ -584,6 +609,12 @@ void AMDAudioDevice::stop(IOService* provider)
         if (wl)
             wl->removeEventSource(jackTimer);
     }
+    if (idlePowerTimer) {
+        idlePowerTimer->cancelTimeout();
+        IOWorkLoop* wl = getWorkLoop();
+        if (wl)
+            wl->removeEventSource(idlePowerTimer);
+    }
 
     stopSpeakerDMA();
     stopMicDMA();
@@ -620,6 +651,7 @@ void AMDAudioDevice::free()
 
     if (irqEventSource) { irqEventSource->release(); irqEventSource = nullptr; }
     if (jackTimer) { jackTimer->release(); jackTimer = nullptr; }
+    if (idlePowerTimer) { idlePowerTimer->release(); idlePowerTimer = nullptr; }
 
     if (micDmaDesc) {
         if (micDmaPrepared) { micDmaDesc->complete(kIODirectionIn); micDmaPrepared = false; }
@@ -645,6 +677,8 @@ IOReturn AMDAudioDevice::performPowerStateChange(IOAudioDevicePowerState oldPowe
     if (newPowerState == kIOAudioDeviceSleep) {
         if (jackTimer)
             jackTimer->cancelTimeout();
+        if (idlePowerTimer)
+            idlePowerTimer->cancelTimeout();
         if (speakerSubsysReady) {
             gpioCtrl.setSpeakersEnabled(false);
             gpioCtrl.setHeadphonesEnabled(false);
@@ -819,6 +853,13 @@ IOReturn AMDAudioDevice::startSpeakerDMA(UInt32 bufferSize, UInt32 periodSize, b
     if (!spkDmaDesc || !speakerSubsysReady)
         return kIOReturnNotReady;
 
+    if (idlePowerTimer)
+        idlePowerTimer->cancelTimeout();
+    if (es8336.isStandby()) {
+        es8336.setStandby(false);
+        setProperty("ES8336StandbyActive", false);
+    }
+
     bzero(spkDmaDesc->getBytesNoCopy(), bufferSize);
 
     // 1. Ensure codec playback clocks/routing are configured (Codec = I2S Master!)
@@ -899,6 +940,8 @@ IOReturn AMDAudioDevice::stopSpeakerDMA()
     setProperty("SpkDMATimestampCount", spkTimestampCount, 64);
     setProperty("SpkDMAMissedLoops", spkMissedLoopCount, 64);
     setProperty("SpkLastRelativeBytes", getSpeakerRelativeByteCount(), 64);
+    if (!disableIdlePowerDown && idlePowerTimer)
+        idlePowerTimer->setTimeoutMS(idlePowerDelayMs);
     return kIOReturnSuccess;
 }
 
@@ -1011,4 +1054,14 @@ void AMDAudioDevice::jackTimerFired(OSObject* owner, IOTimerEventSource* sender)
     that->pollJackState(false);
     if (sender && !that->disableJackDetect)
         sender->setTimeoutMS(that->jackPollMs);
+}
+
+void AMDAudioDevice::idlePowerTimerFired(OSObject* owner, IOTimerEventSource* sender)
+{
+    AMDAudioDevice* that = OSDynamicCast(AMDAudioDevice, owner);
+    if (!that || that->spkRunning || !that->speakerSubsysReady)
+        return;
+    that->es8336.setStandby(true);
+    that->setProperty("ES8336StandbyActive", true);
+    AMDAUDIO_LOG("Idle power-down: ES8336 analog output in standby");
 }

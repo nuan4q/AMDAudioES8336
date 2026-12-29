@@ -16,12 +16,14 @@
 
 OSDefineMetaClassAndStructors(AMDSpeakerEngine, IOAudioEngine);
 
-bool AMDSpeakerEngine::init(AMDAudioDevice* device, bool hwVolume)
+bool AMDSpeakerEngine::init(AMDAudioDevice* device, bool hwVolume, bool enableDSP, UInt32 boostDb)
 {
     if (!device || !super::init(nullptr))
         return false;
     audioDevice = device;
     useHardwareVolume = hwVolume;
+    dspEnabled = enableDSP;
+    speakerBoostDb = (boostDb <= 12) ? boostDb : 12;
     return true;
 }
 
@@ -30,6 +32,10 @@ void AMDSpeakerEngine::free()
     if (volCtrl) {
         volCtrl->release();
         volCtrl = nullptr;
+    }
+    if (muteCtrl) {
+        muteCtrl->release();
+        muteCtrl = nullptr;
     }
     if (outputSelector) {
         outputSelector->release();
@@ -44,7 +50,7 @@ bool AMDSpeakerEngine::createControls()
         volume,
         0,
         SPK_MAX_VOLUME,
-        -(48 << 16),
+        -(72 << 16),
         0,
         kIOAudioControlChannelIDAll,
         kIOAudioControlChannelNameAll,
@@ -57,7 +63,7 @@ bool AMDSpeakerEngine::createControls()
     volCtrl->setValueChangeHandler((IOAudioControl::IntValueChangeHandler)volumeChangeHandler, this);
     addDefaultAudioControl(volCtrl);
 
-    IOAudioToggleControl* muteCtrl = IOAudioToggleControl::createMuteControl(
+    muteCtrl = IOAudioToggleControl::createMuteControl(
         false,
         kIOAudioControlChannelIDAll,
         kIOAudioControlChannelNameAll,
@@ -69,7 +75,6 @@ bool AMDSpeakerEngine::createControls()
 
     muteCtrl->setValueChangeHandler((IOAudioControl::IntValueChangeHandler)muteChangeHandler, this);
     addDefaultAudioControl(muteCtrl);
-    muteCtrl->release();
 
     outputSelector = IOAudioSelectorControl::createOutputSelector(
         activeOutput,
@@ -144,6 +149,10 @@ IOReturn AMDSpeakerEngine::muteChangeHandler(IOService* target, IOAudioControl* 
     if (!that)
         return kIOReturnBadArgument;
     that->muted = (newValue != 0);
+    if (that->activeOutput == kOutputHeadphones)
+        that->hpMuted = that->muted;
+    else
+        that->spkMuted = that->muted;
     if (that->audioDevice)
         that->audioDevice->setSpeakerHardwareMute(that->muted);
     return kIOReturnSuccess;
@@ -165,17 +174,27 @@ void AMDSpeakerEngine::setActiveOutput(bool headphones, bool updateSelector)
 {
     SInt32 targetOutput = headphones ? kOutputHeadphones : kOutputSpeakers;
     if (targetOutput != activeOutput) {
-        if (activeOutput == kOutputHeadphones)
+        if (activeOutput == kOutputHeadphones) {
             hpVolume = volume;
-        else
+            hpMuted = muted;
+        } else {
             spkVolume = volume;
+            spkMuted = muted;
+        }
 
         activeOutput = targetOutput;
         volume = headphones ? hpVolume : spkVolume;
+        muted = headphones ? hpMuted : spkMuted;
         fadeInFrame = 0;
+        hpfPrevInL = 0.0f;
+        hpfPrevOutL = 0.0f;
+        hpfPrevInR = 0.0f;
+        hpfPrevOutR = 0.0f;
 
         if (volCtrl)
             volCtrl->setValue(volume);
+        if (muteCtrl)
+            muteCtrl->setValue(muted ? 1 : 0);
         if (updateSelector && outputSelector)
             outputSelector->setValue(activeOutput);
     }
@@ -229,8 +248,17 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
     const float* inBuf = &(((const float*)mixBuf)[startIndex]);
     SInt16* outBuf = &(((SInt16*)sampleBuf)[startIndex]);
 
-    // When hardware DAC volume is active, pass full-scale PCM for best SNR on headphones/speakers.
-    // Fallback to quadratic software scaling when -es8336swvol is set.
+    // Lookup table for 0..12 dB linear gain (no libm powf() in kernel).
+    static const float kDbGainTable[13] = {
+        1.000f, 1.122f, 1.259f, 1.413f, 1.585f, 1.778f,
+        1.995f, 2.239f, 2.512f, 2.818f, 3.162f, 3.548f, 3.981f
+    };
+
+    const bool applySpeakerDSP = dspEnabled && (activeOutput == kOutputSpeakers);
+
+    // When hardware DAC volume is active, pass full-scale PCM for best SNR on headphones.
+    // On Internal Speakers, apply ADAPTIVE loudness boost (0 dB below 70%, ramping smoothly
+    // to speakerBoostDb at 100%) + HPF + soft limiter so low volume stays whisper-quiet!
     float gain = 0.0f;
     if (!muted) {
         if (useHardwareVolume) {
@@ -238,6 +266,11 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
         } else if (volume > 0) {
             float norm = (float)volume / (float)SPK_MAX_VOLUME;
             gain = norm * norm;
+        }
+        if (applySpeakerDSP && volume > 70) {
+            float maxBoost = kDbGainTable[speakerBoostDb <= 12 ? speakerBoostDb : 12];
+            float t = (float)(volume - 70) / 30.0f; // 0.0 at 70% -> 1.0 at 100%
+            gain *= 1.0f + t * (maxBoost - 1.0f);
         }
     }
 
@@ -249,7 +282,34 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
         }
 
         for (UInt32 ch = 0; ch < channels; ch++) {
-            float s = (*inBuf++) * frameGain;
+            float raw = *inBuf++;
+            float s = raw;
+
+            if (applySpeakerDSP && channels == 2) {
+                if (ch == 0) {
+                    float hp = raw - hpfPrevInL + SPK_HPF_COEFF * hpfPrevOutL;
+                    hpfPrevInL = raw;
+                    hpfPrevOutL = hp;
+                    s = hp;
+                } else {
+                    float hp = raw - hpfPrevInR + SPK_HPF_COEFF * hpfPrevOutR;
+                    hpfPrevInR = raw;
+                    hpfPrevOutR = hp;
+                    s = hp;
+                }
+            }
+
+            s *= frameGain;
+
+            if (applySpeakerDSP) {
+                float mag = (s >= 0.0f) ? s : -s;
+                if (mag > SPK_LIMITER_KNEE) {
+                    float excess = mag - SPK_LIMITER_KNEE;
+                    mag = SPK_LIMITER_KNEE + excess / (1.0f + SPK_LIMITER_STRENGTH * excess);
+                    s = (s >= 0.0f) ? mag : -mag;
+                }
+            }
+
             if (s > 1.0f)
                 s = 1.0f;
             else if (s < -1.0f)
@@ -271,6 +331,10 @@ IOReturn AMDSpeakerEngine::performAudioEngineStart()
 {
     takeTimeStamp(false);
     fadeInFrame = 0;
+    hpfPrevInL = 0.0f;
+    hpfPrevOutL = 0.0f;
+    hpfPrevInR = 0.0f;
+    hpfPrevOutR = 0.0f;
     clippedFrameCount = 0;
 
     if (useHardwareVolume)

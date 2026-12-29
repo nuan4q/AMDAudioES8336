@@ -37,7 +37,10 @@ void ES8336Codec::refreshDiagnostics()
     readReg(ES8316_SERDATA_DAC, &diag.reg0b_serdataDac);
     readReg(ES8316_SYS_VMIDSEL, &diag.reg0c_vmidsel);
     readReg(ES8316_HPMIX_SWITCH, &diag.reg14_hpmixSwitch);
+    readReg(ES8316_HPMIX_VOL, &diag.reg16_hpmixVol);
     readReg(ES8316_CPHP_OUTEN, &diag.reg17_cphpOuten);
+    readReg(ES8316_CPHP_ICAL_VOL, &diag.reg18_cphpIcalVol);
+    readReg(ES8316_CPHP_LDOCTL, &diag.reg1b_cphpLdoctl);
     readReg(ES8316_DAC_SET1, &diag.reg30_dacSet1);
     readReg(ES8316_DAC_VOLL, &diag.reg33_dacVolL);
     readReg(ES8316_DAC_VOLR, &diag.reg34_dacVolR);
@@ -233,12 +236,11 @@ bool ES8336Codec::setOutputPercentVolume(SInt32 percent)
     if (percent == 0)
         return setHardwareVolume(0xC0); // -96 dB
 
-    // Pure integer perceptual loudness curve (0..100% -> 0..-59 dB; zero FPU/SSE in kernel):
-    //   100% -> 0x00 (0.0 dB)   80% -> 0x04 (-2.0 dB)   60% -> 0x13 (-9.5 dB)
-    //    50% -> 0x1E (-15 dB)   35% -> 0x32 (-25 dB)    20% -> 0x4C (-38 dB)
-    //    10% -> 0x61 (-48.5 dB)  1% -> 0x75 (-58.5 dB)
-    UInt32 d = (UInt32)(100 - percent);
-    UInt32 att = (d * d * 120U) / 10000U;
+    // Pure integer linear-dB mapping matching IOAudioLevelControl (MinDB = -72 dB .. MaxDB = 0 dB).
+    // Gives whisper-quiet minimum volume while preserving full 0 dB DAC headroom at 100%:
+    //   100% -> 0x00 (0.0 dB)   75% -> 0x24 (-18.0 dB)   50% -> 0x48 (-36.0 dB)
+    //    25% -> 0x6C (-54.0 dB)  1% -> 0x8F (-71.5 dB)    0% -> 0xC0 (-96.0 dB)
+    UInt32 att = ((UInt32)(100 - percent) * 144U) / 100U;
     if (att > 0xC0U)
         att = 0xC0U;
     return setHardwareVolume((UInt8)att);
@@ -269,6 +271,32 @@ bool ES8336Codec::readHeadphoneJack(bool invertPolarity, bool* outInserted, UInt
     return true;
 }
 
+bool ES8336Codec::setStandby(bool standby)
+{
+    if (!i2c || !diag.probeOk)
+        return false;
+    if (standby == inStandby)
+        return true;
+
+    if (standby) {
+        // Keep VMIDSEL and clocks alive so ES8316_GPIO_FLAG jack detection keeps working.
+        setMute(true);
+        updateBits(ES8316_CPHP_OUTEN, 0x66, 0x00);
+        updateBits(ES8316_DAC_PDN, 0x11, 0x11);
+        updateBits(ES8316_HPMIX_PDN, 0x33, 0x33);
+        inStandby = true;
+    } else {
+        updateBits(ES8316_HPMIX_PDN, 0x33, 0x00);
+        updateBits(ES8316_DAC_PDN, 0x11, 0x00);
+        updateBits(ES8316_CPHP_OUTEN, 0x66, 0x66);
+        IOSleep(15);
+        inStandby = false;
+    }
+
+    refreshDiagnostics();
+    return true;
+}
+
 void ES8336Codec::powerDown()
 {
     if (!i2c || !diag.probeOk)
@@ -277,5 +305,6 @@ void ES8336Codec::powerDown()
     writeReg(ES8316_CPHP_OUTEN, 0x00);
     writeReg(ES8316_DAC_PDN, 0x11);
     writeReg(ES8316_HPMIX_PDN, 0x33);
+    inStandby = true;
     initialized = false;
 }

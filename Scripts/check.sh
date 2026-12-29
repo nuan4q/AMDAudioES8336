@@ -10,7 +10,7 @@ system_profiler SPAudioDataType 2>/dev/null | grep -E "^\s{8}[^ ]|Default|Channe
 
 echo ""
 echo "=== 3. AMDAudioDevice IOREG DIAGNOSTICS ==="
-ioreg -r -c AMDAudioDevice -l -w0 2>/dev/null | grep -iE "AMDAudio|ACP|I2C|ES8336|GPIO|FchMisc|Speaker|MicDMA|Spk|Jack|OutputMode|HWVolume|DacVol|GpioFlag" || echo "AMDAudioDevice not found in IORegistry!"
+ioreg -r -c AMDAudioDevice -l -w0 2>/dev/null | grep -iE "AMDAudio|ACP|I2C|ES8336|GPIO|FchMisc|Speaker|MicDMA|Spk|Jack|OutputMode|HWVolume|DacVol|GpioFlag|Standby|Boost|DSP|LdoCtl|IcalVol|HpMixVol" || echo "AMDAudioDevice not found in IORegistry!"
 
 echo ""
 echo "=== 4. AMDSpeakerEngine & AMDMicEngine ==="
