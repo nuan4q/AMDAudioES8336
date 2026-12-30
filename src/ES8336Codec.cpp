@@ -237,11 +237,11 @@ bool ES8336Codec::setOutputPercentVolume(SInt32 percent)
     if (percent == 0)
         return setHardwareVolume(0xC0); // -96 dB
 
-    // Pure integer linear-dB mapping matching IOAudioLevelControl (MinDB = -72 dB .. MaxDB = 0 dB).
-    // Gives whisper-quiet minimum volume while preserving full 0 dB DAC headroom at 100%:
-    //   100% -> 0x00 (0.0 dB)   75% -> 0x24 (-18.0 dB)   50% -> 0x48 (-36.0 dB)
-    //    25% -> 0x6C (-54.0 dB)  1% -> 0x8F (-71.5 dB)    0% -> 0xC0 (-96.0 dB)
-    UInt32 att = ((UInt32)(100 - percent) * 144U) / 100U;
+    // Pure integer linear-dB mapping matching IOAudioLevelControl (MinDB = -54 dB .. MaxDB = 0 dB).
+    // Balanced MacBook-like curve: quiet at 1 tick, clear at 50%, full 0 dB headroom at 100%:
+    //   100% -> 0x00 (0.0 dB)   75% -> 0x1B (-13.5 dB)  50% -> 0x36 (-27.0 dB)
+    //    25% -> 0x51 (-40.5 dB)  6% -> 0x65 (-50.5 dB)   0% -> 0xC0 (-96.0 dB)
+    UInt32 att = ((UInt32)(100 - percent) * 108U) / 100U;
     if (att > 0xC0U)
         att = 0xC0U;
     return setHardwareVolume((UInt8)att);

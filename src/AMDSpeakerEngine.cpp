@@ -50,7 +50,7 @@ bool AMDSpeakerEngine::createControls()
         volume,
         0,
         SPK_MAX_VOLUME,
-        -(72 << 16),
+        -(54 << 16),
         0,
         kIOAudioControlChannelIDAll,
         kIOAudioControlChannelNameAll,
@@ -257,8 +257,9 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
     const bool applySpeakerDSP = dspEnabled && (activeOutput == kOutputSpeakers);
 
     // When hardware DAC volume is active, pass full-scale PCM for best SNR on headphones.
-    // On Internal Speakers, apply ADAPTIVE loudness boost (0 dB below 70%, ramping smoothly
-    // to speakerBoostDb at 100%) + HPF + soft limiter so low volume stays whisper-quiet!
+    // On Internal Speakers, apply ADAPTIVE loudness boost (0 dB below 40%, ramping smoothly
+    // to speakerBoostDb at 100%) + HPF + soft limiter so low volume stays quiet while mid-range
+    // steps feel natural and responsive like a real MacBook!
     float gain = 0.0f;
     if (!muted) {
         if (useHardwareVolume) {
@@ -267,9 +268,9 @@ IOReturn AMDSpeakerEngine::clipOutputSamples(
             float norm = (float)volume / (float)SPK_MAX_VOLUME;
             gain = norm * norm;
         }
-        if (applySpeakerDSP && volume > 70) {
+        if (applySpeakerDSP && volume > 40) {
             float maxBoost = kDbGainTable[speakerBoostDb <= 12 ? speakerBoostDb : 12];
-            float t = (float)(volume - 70) / 30.0f; // 0.0 at 70% -> 1.0 at 100%
+            float t = (float)(volume - 40) / 60.0f; // 0.0 at 40% -> 1.0 at 100%
             gain *= 1.0f + t * (maxBoost - 1.0f);
         }
     }
