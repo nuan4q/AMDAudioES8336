@@ -40,6 +40,7 @@ class ES8336Codec {
     bool use48MHzMclk = true;
     bool initialized = false;
     bool inStandby = false;
+    UInt8 currentAttenuation = 0x3A; // Safe default (-29 dB) until CoreAudio sets volume
     ES8336Diagnostics diag {};
 
     bool writeReg(UInt8 reg, UInt8 val);

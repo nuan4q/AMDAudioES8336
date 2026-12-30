@@ -862,8 +862,12 @@ IOReturn AMDAudioDevice::startSpeakerDMA(UInt32 bufferSize, UInt32 periodSize, b
 
     bzero(spkDmaDesc->getBytesNoCopy(), bufferSize);
 
-    // 1. Ensure codec playback clocks/routing are configured (Codec = I2S Master!)
-    es8336.configurePlayback48k16Bit();
+    // 1. Only configure codec clocks/routing if not already initialized (re-writing clocks
+    //    on every stream start resets DAC volume and can glitch live audio / soft ramp).
+    if (!es8336.isReady())
+        es8336.configurePlayback48k16Bit();
+    if (useHardwareVolume && spkEngine)
+        setSpeakerHardwareVolume(spkEngine->getActiveVolume());
 
     // 2. Program ATU + PTEs at offset 0x000 and flush ATU TLB
     configureATU();

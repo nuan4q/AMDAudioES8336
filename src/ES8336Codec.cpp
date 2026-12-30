@@ -155,12 +155,12 @@ bool ES8336Codec::configurePlayback48k16Bit()
     if (!updateBits(ES8316_SYS_PDN, 0x19, 0x00))
         return false;
 
-    // 4. DAC Power & Volume (clear Left/Right DAC power-down bits 4,0; 0 dB volume)
+    // 4. DAC Power & Volume (clear Left/Right DAC power-down bits 4,0; preserve active attenuation)
     if (!updateBits(ES8316_DAC_PDN, 0x11, 0x00))
         return false;
-    if (!writeReg(ES8316_DAC_VOLL, 0x00))
+    if (!writeReg(ES8316_DAC_VOLL, currentAttenuation))
         return false;
-    if (!writeReg(ES8316_DAC_VOLR, 0x00))
+    if (!writeReg(ES8316_DAC_VOLR, currentAttenuation))
         return false;
 
     // 5. Headphone Mixer (Left DAC Switch = BIT(7), Right DAC Switch = BIT(3), LLIN/RLIN off -> 0x88)
@@ -213,10 +213,11 @@ bool ES8336Codec::setSoftRampEnabled(bool enabled)
 
 bool ES8336Codec::setHardwareVolume(UInt8 attenuation)
 {
-    if (!i2c || !diag.probeOk)
-        return false;
     if (attenuation > 0xC0)
         attenuation = 0xC0;
+    currentAttenuation = attenuation;
+    if (!i2c || !diag.probeOk)
+        return false;
     bool okL = writeReg(ES8316_DAC_VOLL, attenuation);
     bool okR = writeReg(ES8316_DAC_VOLR, attenuation);
     if (okL && okR) {
@@ -286,8 +287,12 @@ bool ES8336Codec::setStandby(bool standby)
         updateBits(ES8316_HPMIX_PDN, 0x33, 0x33);
         inStandby = true;
     } else {
+        // Keep DAC muted while powering analog stages back up and restoring exact attenuation
+        setMute(true);
         updateBits(ES8316_HPMIX_PDN, 0x33, 0x00);
         updateBits(ES8316_DAC_PDN, 0x11, 0x00);
+        writeReg(ES8316_DAC_VOLL, currentAttenuation);
+        writeReg(ES8316_DAC_VOLR, currentAttenuation);
         updateBits(ES8316_CPHP_OUTEN, 0x66, 0x66);
         IOSleep(15);
         inStandby = false;
