@@ -330,7 +330,6 @@ UInt32 AMDSpeakerEngine::getCurrentSampleFrame()
 
 IOReturn AMDSpeakerEngine::performAudioEngineStart()
 {
-    takeTimeStamp(false);
     fadeInFrame = 0;
     hpfPrevInL = 0.0f;
     hpfPrevOutL = 0.0f;
@@ -345,6 +344,9 @@ IOReturn AMDSpeakerEngine::performAudioEngineStart()
     if (ret != kIOReturnSuccess)
         return ret;
 
+    // Take initial timestamp AFTER standby exit / anti-pop settling and DMA start
+    // so CoreAudio's clock aligns precisely with the live I2S ring position.
+    takeTimeStamp(false);
     return kIOReturnSuccess;
 }
 

@@ -30,7 +30,7 @@ class AMDSpeakerEngine : public IOAudioEngine {
     static constexpr SInt32 SPK_MAX_VOLUME         = 100;
     static constexpr SInt32 SPK_DEFAULT_VOLUME     = 60;
     static constexpr SInt32 HP_DEFAULT_VOLUME      = 35;
-    static constexpr UInt32 SPK_FADE_IN_FRAMES     = 512;
+    static constexpr UInt32 SPK_FADE_IN_FRAMES     = 960; // 20 ms smooth ramp @ 48 kHz
 
     static constexpr SInt32 kOutputSpeakers        = 0;
     static constexpr SInt32 kOutputHeadphones      = 1;

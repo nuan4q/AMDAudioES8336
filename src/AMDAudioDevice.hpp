@@ -85,7 +85,7 @@ class AMDAudioDevice : public IOAudioDevice {
     bool enableSpeakerDSP = true;
     bool disableIdlePowerDown = false;
     UInt32 speakerBoostDb = 6;
-    UInt32 idlePowerDelayMs = 3000;
+    UInt32 idlePowerDelayMs = 30000;
     bool use48MHzMclk = true;
     bool spkGpioActiveLow = false;
     bool hpGpioActiveLow = true; // BOM-WXX9: ES83XX_HP_ACTIVE_LOW

@@ -882,12 +882,32 @@ IOReturn AMDAudioDevice::startSpeakerDMA(UInt32 bufferSize, UInt32 periodSize, b
     writel(periodSize, ACP_I2S_TX_INTR_WATERMARK_SIZE);
     writel(bufferSize, ACP_I2S_TX_RINGBUFSIZE);
 
-    // 4. Configure I2S_SP TX resolution = S16_LE (0x02 << 3) & capture baseline
+    // 4. Configure I2S_SP TX resolution = S16_LE (0x02 << 3)
     UInt32 iter = readl(ACP_I2STDM_ITER);
     iter &= ~ACP_I2STDM_ITER_SAMP_LEN_MASK;
     iter |= (ACP_I2STDM_XFER_RES_16BIT << 3);
     writel(iter, ACP_I2STDM_ITER);
 
+    // 5. Unmute DAC and enable active output GPIO BEFORE starting I2S DMA & CoreAudio clock.
+    //    DMA buffer is zero-filled and charge pump has already settled, eliminating start-of-sound
+    //    DC pops and preventing IOSleep() skew between takeTimeStamp(false) and live DMA frames.
+    if (!initiallyMuted) {
+        gpioCtrl.setSpeakersEnabled(false);
+        gpioCtrl.setHeadphonesEnabled(false);
+        es8336.setMute(false);
+        IOSleep(20);
+        if (activeHeadphones)
+            gpioCtrl.setHeadphonesEnabled(true);
+        else
+            gpioCtrl.setSpeakersEnabled(true);
+        IOSleep(10);
+    } else {
+        es8336.setMute(true);
+        gpioCtrl.setSpeakersEnabled(false);
+        gpioCtrl.setHeadphonesEnabled(false);
+    }
+
+    // 6. Capture baseline & enable I2S_SP TX and I2S block (acp_i2s_trigger START)
     spkStartByteCount = getSpeakerByteCount();
     spkLastLoopCount = 0;
     spkIrqCount = 0;
@@ -897,18 +917,8 @@ IOReturn AMDAudioDevice::startSpeakerDMA(UInt32 bufferSize, UInt32 periodSize, b
 
     updateInterruptMasks();
 
-    // 5. Enable I2S_SP TX and I2S Master/Slave block (acp_i2s_trigger START)
     writel(iter | (UInt32)BIT(0), ACP_I2STDM_ITER);
     writel(0x1U, ACP_I2STDM_IER);
-
-    // 6. Unmute DAC and enable only the active output GPIO (anti-pop settling delay)
-    if (!initiallyMuted) {
-        setSpeakerOutputRoute(activeHeadphones, false);
-    } else {
-        es8336.setMute(true);
-        gpioCtrl.setSpeakersEnabled(false);
-        gpioCtrl.setHeadphonesEnabled(false);
-    }
 
     setProperty("SpkITERReadback", readl(ACP_I2STDM_ITER), 32);
     setProperty("SpkIERReadback", readl(ACP_I2STDM_IER), 32);

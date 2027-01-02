@@ -287,14 +287,15 @@ bool ES8336Codec::setStandby(bool standby)
         updateBits(ES8316_HPMIX_PDN, 0x33, 0x33);
         inStandby = true;
     } else {
-        // Keep DAC muted while powering analog stages back up and restoring exact attenuation
+        // Keep DAC muted while powering analog stages back up and restoring exact attenuation.
+        // Wait 60 ms so the charge pump and DC-blocking capacitors fully settle before PA enable.
         setMute(true);
         updateBits(ES8316_HPMIX_PDN, 0x33, 0x00);
         updateBits(ES8316_DAC_PDN, 0x11, 0x00);
         writeReg(ES8316_DAC_VOLL, currentAttenuation);
         writeReg(ES8316_DAC_VOLR, currentAttenuation);
         updateBits(ES8316_CPHP_OUTEN, 0x66, 0x66);
-        IOSleep(15);
+        IOSleep(60);
         inStandby = false;
     }
 
